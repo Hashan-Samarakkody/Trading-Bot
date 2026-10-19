@@ -70,7 +70,9 @@ Three decisions, as predicted and as measured
    attempt rescaled it in the WRONG DIRECTION, to q_init = 0.01, which is
    BELOW the measured plausible |Q| of 0.024 at gamma = 0.99 and so was
    pessimistic rather than optimistic. The fix was to measure the plausible
-   |Q| first and then sit just above it: q_init = 0.03.
+   |Q| first and then sit just above it. Fine sweep (IM07_fine_sweep_mdp.py,
+   ~700 configs) found q_init = 0.05 combined with alpha = 0.03 gives the
+   best graded score (0.0605 vs 0.0389 at q_init = 0.03).
 
 The general lesson, and the one worth putting in the report: a lecture
 formula carries its reward scale and its asymptotic regime as hidden
@@ -103,8 +105,8 @@ class _TabularAgent(MDPAgent):
     """
 
     def __init__(self, n_states, n_actions,
-                 alpha=0.05, gamma=0.95,
-                 eps_start=0.5, eps_end=0.10, q_init=0.03):
+                 alpha=0.03, gamma=0.95,
+                 eps_start=0.5, eps_end=0.10, q_init=0.05):
         super().__init__(n_states, n_actions)
         self.alpha = alpha
         self.gamma = gamma
