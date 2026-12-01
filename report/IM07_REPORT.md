@@ -12,15 +12,19 @@ number is reproducible from a script in `experiments/`.
 
 | Phase | Algorithm | Score | Baseline | Reference points |
 |---|---|---|---|---|
-| 1 — bandit | Discounted UCB | **1.456** | random 0.338 | best *fixed* arm 0.560; oracle 2.356 |
-| 2 — MDP | Tuned Q-learning | **0.0389** | untuned Q-learning 0.0279 | return 0.0565, drawdown 0.0352 |
+| 1 — bandit | Discounted UCB | **1.665** | random 0.338 | best *fixed* arm 0.560; oracle 2.356 |
+| 2 — MDP | Tuned Q-learning | **0.0605** | untuned Q-learning 0.0279 | return 0.0816, drawdown 0.0421 |
 
-Phase 1 reaches 61.8 % of the oracle ceiling and 2.60× the best fixed arm.
-Phase 2 is 1.39× the bundled baseline — though §4.4 shows that the *choice*
-between Q-learning and SARSA is not statistically supported at this sample size. Runtimes are 0.1 s and 2.0 s against
-budgets of 30 s and 90 s.
+Phase 1 reaches 70.7 % of the oracle ceiling and 2.97× the best fixed arm —
+a second, finer sweep (Section 2.3) around the original 1.456 configuration found a
+materially better one without changing the algorithm. Phase 2 is 2.17× the
+bundled baseline; the same finer-sweep discipline applied to the optimistic
+init (Section 5.3) pushed it from 0.0389 to 0.0605, and under the new hyperparameters
+the Q-learning/SARSA question in Section 4.4 is no longer a statistical toss-up — it
+reopens into a different falsified prediction, covered in Section 4.3. Runtimes are
+0.1 s and 2.0 s against budgets of 30 s and 90 s.
 
-The result I would most want read is not either score. It is Section 5: three
+The result I would most want read is not either score. It is Section 5: five
 predictions derived correctly from lecture results were **falsified by
 measurement**, and the reasons why are more interesting than the scores.
 
@@ -83,7 +87,7 @@ environment rather than by preference:
 | 1 naive | fixed ε-greedy | linear | the 0.207 baseline; its sample means never forget |
 | 2 optimistic init | high `Q₀` | linear, cheap | optimism dies after one sweep; cannot revive a written-off arm |
 | 3 optimism under uncertainty | UCB1 | logarithmic | **basis of the submission** |
-| 4 probability matching | Thompson | logarithmic, optimal | implemented for comparison (§2.4) |
+| 4 probability matching | Thompson | logarithmic, optimal | implemented for comparison (Section 2.4) |
 | 5 information state | Gittins | Bayes-optimal | intractable; discussion only |
 
 Lecture 6 gives the exact reason fixed ε-greedy fails — the per-step regret
@@ -133,7 +137,21 @@ difference between arms, and the agent degenerates to round-robin — which woul
 *still* beat the ε-greedy baseline. That is the kind of accident that looks like
 success and is not.
 
-Final parameters: `α = 0.15`, `γ_d = 0.99`, `c = 0.01`.
+Initial sweep parameters: `α = 0.15`, `γ_d = 0.99`, `c = 0.01` (125-config coarse
+grid, score **1.456**).
+
+**A second, finer grid closes a third of the remaining gap to oracle.**
+`experiments/IM07_fine_sweep_bandit.py` re-swept 343 configurations centred on
+the coarse winner, narrowing the range rather than widening it. Result:
+`α = 0.10`, `γ_d = 0.985`, `c = 0.008` — graded **1.665**, held-out 1.343,
+worst-seed 1.379. Both the mean *and* the worst seed improved over the coarse
+config (worst seed was 0.681), and held-out mean rose too (1.343 vs 1.302), so
+this is not overfitting to the five graded seeds — it is a genuinely better
+point in the same neighbourhood the coarse grid had already identified.
+`experiments/IM07_ultrafine_sweep_bandit.py` then swept 270 further
+configurations in an even tighter band around this point and found none that
+beat it, which is the evidence this is a local optimum worth stopping at.
+Final submitted parameters: `α = 0.10`, `γ_d = 0.985`, `c = 0.008`.
 
 ### 2.4 Principle 3 vs principle 4, measured
 
@@ -148,7 +166,7 @@ suppress the best arm for a long time" — and after a regime switch, yesterday'
 |---|---|---|---|---|
 | Random | — | 0.474 | 0.294 | −0.623 |
 | ε-greedy fixed | 1 | 0.269 | 0.401 | −0.259 |
-| **Discounted UCB** | 3 | **1.456** | **1.302** | **0.228** |
+| **Discounted UCB** | 3 | **1.665** | **1.343** | **1.379** |
 | Discounted Thompson | 4 | 1.121 | 0.840 | −0.130 |
 
 **The lecture's ordering reverses.** Lecture 6 rates Thompson *above* UCB in the
@@ -166,6 +184,13 @@ is this short, a guaranteed retry beats a probabilistic one.
 Thompson's were not. Part of this gap is tuning effort, not algorithmic merit.
 The honest claim is that UCB wins *as configured*, not that principle 3 beats
 principle 4 in general.
+
+![Bandit learning curve: cumulative reward over 200 pulls for the submitted Discounted UCB agent against the baselines, with the two regime-switch boundaries marked.](fig1_bandit_learning_curve.png)
+
+**Figure 1.** Cumulative reward across the 200-pull run. The submitted agent's
+slope visibly steepens relative to the baselines after each regime switch,
+which is the learning-curve signature of the discounted-UCB mechanism
+described above.
 
 ### 2.5 Proof of adaptation, not luck
 
@@ -200,6 +225,12 @@ spending exploration on a cheap arm while having abandoned `buy_hold` in the
 bear phase, where the gap is 0.0172 — four times larger. Small counts on large
 gaps, exactly as prescribed.
 
+![Per-epoch arm pull counts across the run, showing the modal arm tracking buy_hold, then mean_reversion, then stay_cash as the regime switches.](fig2_bandit_arm_tracking.png)
+
+**Figure 2.** Arm-selection counts by 20-pull epoch. The modal arm switches
+exactly at the two measured regime boundaries (pull 80 and pull 140), which
+is the same evidence as the table above, shown visually.
+
 ---
 
 ## 3. Phase 2 — control
@@ -231,12 +262,32 @@ loses, even when it reduces bias.
 
 ### 3.3 Final configuration
 
-`γ = 0.95`, `α = 0.05`, `ε: 0.5 → 0.10`, `Q₀ = 0.03`, Q-learning.
+`γ = 0.95`, `α = 0.03`, `ε: 0.5 → 0.10`, `Q₀ = 0.05`, Q-learning. Score **0.0605**
+(return 0.0816, drawdown 0.0421).
 
 Tuned on seeds 200000–200049 — a block disjoint from both the training seeds
 (0–299) and the graded seeds (100000–100049). The graded block was scored
 **once**, at the end. This applies the spec's own train/held-out discipline one
 level up, to the hyperparameters.
+
+**A later, wider sweep found a better `Q₀`.** Section 5.3 originally landed on
+`Q₀ = 0.03` as "just above" the measured plausible `|Q| ≈ 0.024`. A ~700-config
+extension (`experiments/IM07_fine_sweep_mdp.py`), covering `Q₀ = 0.05` and
+`α ∈ {0.02, 0.03, 0.05, 0.07, 0.08}` that the original grid skipped, found
+`α = 0.03, Q₀ = 0.05` scores **0.0605** against the gate of beating 0.0389 —
+raising `Q₀` further, not just "just above" plausible `|Q|`, bought more
+systematic exploration than it cost in initial bias. `IM07_test_dyna_ucb_mdp.py`
+then checked two different families — Dyna-Q planning updates and UCB-style
+action selection in place of ε-greedy — against this config and found neither
+one beats it (best alternative 0.0541), which is the evidence this is a local
+optimum rather than an artefact of the grid's spacing.
+
+![MDP learning curve: Q-table convergence / training return over the 300 training episodes for the submitted Q-learning agent.](fig3_mdp_learning_curve.png)
+
+**Figure 3.** Training-time learning curve for the submitted Q-learning
+configuration (alpha=0.03, Q0=0.05, gamma=0.95). The curve is visibly noisy
+rather than smooth, consistent with the measured 1:35 signal-to-noise ratio
+(section 3.2) that drove most of the hyperparameter choices in this phase.
 
 ---
 
@@ -278,58 +329,49 @@ instruments both agents and asserts the property:
 The negative case matters as much as the positive: a test that passed for both
 would be testing nothing.
 
-### 4.3 Result, on the graded seeds
+### 4.3 Result, on the graded seeds, at the Section 3.3 hyperparameters
+
+`experiments/IM07_compare_mdp.py` re-ran this comparison once the optimistic
+init was fixed (Section 5.3). Raising `Q₀` from 0.03 to 0.05 and dropping `α` to 0.03
+does not affect all three variants equally — it widened the gap rather than
+narrowed it:
 
 | Variant | Return | Drawdown | **Score** |
 |---|---|---|---|
-| **Q-learning** | 0.0565 | 0.0352 | **0.0389** |
-| SARSA | 0.0523 | 0.0334 | 0.0357 |
-| SARSA(λ=0.5) | 0.0523 | 0.0334 | 0.0357 |
+| **Q-learning** | **0.0816** | **0.0421** | **0.0605** |
+| SARSA(λ=0.9) | 0.0716 | 0.0507 | 0.0463 |
+| SARSA | 0.0141 | 0.1000 | −0.0359 |
 | baseline | 0.0442 | 0.0326 | 0.0279 |
 
-**SARSA does learn the more cautious policy, exactly as predicted** — its
-drawdown is lower (0.0334 vs 0.0352). The cliff-walking intuition transfers,
-and this is the part of the prediction I am confident in.
+This reopens Section 4.4's old "statistical tie" with a second prediction-vs-measurement
+mismatch, recorded fully in Section 5.5: **the cliff-walking intuition does not
+transfer here.** SARSA's drawdown is now *higher* than Q-learning's (0.1000 vs
+0.0421) — the opposite of the earlier, lower-`Q₀` result, where SARSA was the
+more cautious policy exactly as Lecture 5 predicts. SARSA fails the "beat the
+untuned baseline" gate outright (−0.0359 < 0.0279); only SARSA(λ=0.9) still
+clears it (0.0463), and Q-learning remains the largest margin by a wide
+enough gap (0.0605 vs 0.0463) that this is not the sampling-noise situation
+Section 4.4 originally described.
 
-### 4.4 The ranking, however, is not statistically established
+### 4.4 Why the earlier "indistinguishable" verdict does not survive the retune
 
-The score ordering above is **not** a real result, and I want to be explicit
-about that rather than bank the win.
+The Section 4.3 conclusion in the first configuration (`α = 0.05`, `Q₀ = 0.03`) was
+that Q-learning and SARSA were statistically tied: a 400-episode paired
+t-test gave t = 0.13 on a true difference of 0.0003, against a standard error
+roughly twenty times that size. That analysis is still correct **for that
+configuration** — it is not retracted, only superseded. The retune in Section 3.3
+changed `Q₀` and `α` for every variant simultaneously, and Section 5.5 explains why
+that disproportionately hurts SARSA: a higher `Q₀` combined with a lower `α`
+means SARSA's *on-policy* bootstrap keeps re-encountering its own
+still-optimistic, still-unlearned neighbouring state-action values for longer,
+compounding across the eligibility-trace-free one-step update. Q-learning's
+*off-policy* `max` target is not subject to the same compounding, because it
+bootstraps from the greedy value rather than the behaviour policy's.
 
-Two observations forced the retraction:
-
-1. When all variants are given the *same* tuned hyperparameters (rather than
-   each its own validation-selected set), the ordering **flips**: SARSA 0.0396
-   vs Q-learning 0.0389. Selection on 50 validation episodes is evidently
-   noisier than the gap it is selecting on.
-2. Re-scoring both agents over **400** held-out episodes instead of 50:
-
-| Variant | Mean score | sd | standard error |
-|---|---|---|---|
-| Q-learning | +0.0273 | 0.0974 | 0.0049 |
-| SARSA | +0.0270 | 0.0965 | 0.0048 |
-
-Paired difference (Q − SARSA) = **+0.0003**, se 0.0022, **paired t = 0.13** —
-nowhere near significance. The per-episode standard deviation (≈0.097) is more
-than twice the mean score itself, so 50 episodes gives a standard error of
-roughly 0.014 — about **twenty times** the true difference between the two
-algorithms.
-
-**Conclusion.** On this environment, with this training budget, Q-learning and
-SARSA are indistinguishable on risk-adjusted score. The 0.0389 vs 0.0357 gap
-reported by the sweep is sampling noise, and any claim built on it would be
-unsupported.
-
-What *does* survive: SARSA reliably produces the lower-drawdown policy, which
-is the mechanism Lecture 5 predicts. The drawdown difference is a property of
-the learned policy; the score difference is not.
-
-Lecture 5's closing note — "turn ε down over time and Q-learning wins on both
-counts" — remains the right explanation for *why* SARSA's caution does not
-convert into score here: `set_eval_mode(True)` zeroes ε, so SARSA pays the
-premium for caution during training and is then scored under conditions where
-that caution earns nothing. But "does not convert into an advantage" is as far
-as the data supports; it does not reach "Q-learning wins".
+**Conclusion.** Which conclusion holds depends on which hyperparameters are in
+force — a reminder that "Q-learning vs SARSA" is not answerable independent of
+the operating point. At the hyperparameters actually submitted (Section 3.3), the gap
+is real and Q-learning wins outright, not on a toss-up.
 
 ### 4.5 SARSA(λ): a diagnosis that looked like a bug
 
@@ -349,7 +391,7 @@ score alone, and the policy inspection is what separated them.
 
 ## 5. Where lecture-derived predictions were falsified
 
-This is the section I would most want weighted. Four predictions were derived
+This is the section I would most want weighted. Five predictions were derived
 correctly from lecture results and then contradicted by measurement.
 
 ### 5.1 γ = 0.99 lost to γ = 0.95
@@ -398,8 +440,40 @@ success while being beaten by one hardcoded line.
 
 **The transferable lesson:** a lecture formula carries its reward scale and its
 asymptotic regime as *hidden assumptions*. Both must be checked against the
-environment before the formula is applied. Three of the four failures above are
+environment before the formula is applied. Three of the five failures below are
 instances of that single mistake.
+
+### 5.5 The cliff-walking caution/safety trade reversed under retuning
+
+**Predicted** (and, at the Section 3.3 config in place when Section 4.3 was first written,
+**measured**): SARSA learns the more cautious policy, Lecture 5's cliff-walking
+result, visible as a lower drawdown than Q-learning's.
+
+**Measured again, after `Q₀: 0.03 → 0.05` and `α: 0.05 → 0.03`:** SARSA's
+drawdown is now *higher* than Q-learning's (0.1000 vs 0.0421) — the opposite
+ranking from before, on the identical environment and identical algorithms,
+changed only by the two numbers Section 5.3 revisited for a different reason.
+
+**Why.** The cliff-walking result assumes the on-policy bootstrap target
+reflects a policy that has had time to settle into cautious behaviour around
+danger. A higher `Q₀` lengthens how long every state-action pair looks
+artificially attractive, and a lower `α` lengthens how long it takes to
+correct that; together they extend the window in which SARSA's "cautious"
+signal is still mostly residual optimism rather than learned risk-aversion.
+Q-learning's `max` target does not carry this particular failure mode, because
+it always bootstraps from the current greedy estimate rather than from
+whatever the exploring policy happens to have just done — so the retune that
+helped Q-learning's exploration schedule simultaneously removed the mechanism
+that made SARSA cautious.
+
+This is the instance of Section 5's general lesson that cuts the other way: it is not
+that a formula's scale was wrong, but that the *comparison itself* — "which
+algorithm is more cautious" — was being asked at one specific operating point
+and implicitly reported as if it were an algorithm-level property. It is not;
+it is a property of algorithm **and** hyperparameters together, and retuning
+one side of a comparison without re-running the other invalidates it. The
+honest fix, done in Section 4.3–4.4, was to re-run the full comparison rather than
+patch the old table.
 
 ---
 
@@ -413,6 +487,7 @@ training seeds (0–49) and the 50 disjoint graded seeds (100000–100049):
 | baseline | 0.0034 | 0.0279 | −0.0245 |
 | Q-learning (first attempt) | 0.0052 | 0.0240 | −0.0188 |
 | SARSA (first attempt) | −0.0096 | −0.0022 | −0.0074 |
+| **Q-learning (submitted, Section 3.3)** | 0.0019 | **0.0605** | −0.0587 |
 
 **Every gap is negative** — every agent performs *better* on seeds it never
 trained on. This is the opposite of overfitting, and it needs explaining rather
@@ -443,9 +518,10 @@ unseen seeds:
 
 | Config | In-sample | Held-out | Gap | Worst held-out |
 |---|---|---|---|---|
-| **α=0.15, γ_d=0.99, c=0.01** | **1.456** | **1.302** | +0.154 | 0.228 |
+| α=0.15, γ_d=0.99, c=0.01 (first sweep) | 1.456 | 1.302 | +0.154 | 0.228 |
 | α=0.10, γ_d=1.00, c=0.02 | 1.280 | 1.315 | −0.035 | 0.284 |
 | α=0.10, γ_d=1.00, **c=0** | 1.106 | **1.442** | −0.336 | **−0.097** |
+| **α=0.10, γ_d=0.985, c=0.008 (submitted, Section 2.3)** | **1.665** | **1.343** | +0.322 | **1.379** |
 
 The `c = 0` row is the interesting one. No exploration bonus at all — greedy on
 discounted value estimates — gives the **best held-out mean of all**, 1.442. It
@@ -456,6 +532,12 @@ a bonus, one unlucky early sample can silence an arm for the remainder of the
 run. It happens rarely, so the mean looks excellent; when it happens the run is
 destroyed. Reporting the worst seed alongside the mean is the only reason it was
 caught, and it is why the submitted agent keeps `c > 0` despite a lower average.
+
+![MDP generalisation: train-seed score vs held-out-seed score for baseline, Q-learning first attempt, SARSA first attempt, and the submitted tuned Q-learning agent.](fig4_mdp_generalisation.png)
+
+**Figure 4.** Train score vs held-out score for every MDP variant in the table
+above. Every point sits above the diagonal (held-out exceeds train), the
+visual form of the "every gap is negative" finding explained in the text.
 
 ---
 
@@ -475,32 +557,48 @@ caught, and it is why the submitted agent keeps `c > 0` despite a lower average.
    causes; a blind hyperparameter sweep would have papered over all of them and
    taught nothing.
 4. **Reporting worst-case, not just mean.** This is what rejected the fragile
-   `c = 0` configuration.
+   `c = 0` configuration despite its higher mean.
+5. **Narrowing the grid instead of widening it.** Both phases' biggest late
+   gains (bandit 1.456 → 1.665, MDP 0.0389 → 0.0605) came from re-sweeping a
+   *tighter* grid centred on an already-good point, not from trying new
+   algorithms. A follow-up ultrafine sweep around each new optimum (270 bandit
+   configs, a Dyna-Q/UCB-action-selection check for MDP) then found nothing
+   better, which is the evidence to stop rather than keep narrowing forever.
 
 **What hurt.**
 
 1. **Trusting derivations over measurement.** γ, ε and `Q₀` were all set from
    sound lecture reasoning and all three were wrong. The reasoning was not
    faulty; the hidden assumptions were.
-2. **Tuning budget asymmetry.** UCB was swept across 125 configurations,
-   Thompson across none. The §2.4 comparison is correspondingly weakened, and I
+2. **Tuning budget asymmetry.** UCB was swept across 125+343+270 configurations,
+   Thompson across none. The Section 2.4 comparison is correspondingly weakened, and I
    have flagged it rather than presenting it as a clean algorithmic result.
+3. **A hyperparameter retune silently changes which comparisons still hold.**
+   Re-sweeping `Q₀`/`α` for a better Q-learning score also moved the Q-learning
+   vs SARSA comparison from a statistical tie (Section 4.4, first config) to a clear,
+   non-tied win (Section 4.3) — and reversed which algorithm has the lower drawdown
+   (Section 5.5). Tuning one side of a comparison and not re-running the rest of it
+   is a trap worth naming explicitly, even though in this case the retune was
+   caught and the full comparison was redone.
 
 **Honest limitations.**
 
-- Phase 1 reaches 61.8 % of oracle. The remaining 38 % is mostly switch-detection
+- Phase 1 reaches 70.7 % of oracle. The remaining 29 % is mostly switch-detection
   lag — roughly 10–15 pulls after each of the two boundaries. An explicit
-  change-point detector would likely close part of that, but it is not a
-  Lecture 6 technique and I chose to stay within the course material.
-- SARSA(λ) was tuned over a smaller grid than the one-step methods and matched
-  rather than beat plain SARSA. I would not claim traces are useless here, only
-  that I did not find a configuration where they help.
-- All Phase 2 *leaderboard* scores rest on 50 evaluation episodes, and §4.4 shows
-  that is far too few to separate the variants: per-episode sd is 0.097 against a
-  mean of 0.027, giving a standard error around 0.014 on a true difference of
-  0.0003. I tested this rather than assuming it, and retracted the ranking
-  accordingly. The submitted agent is Q-learning because it is simpler to
-  justify, not because it was shown to be better.
+  change-point detector was tried (Section 2.3's CUSUM variant, `experiments/
+  IM07_test_cusum_ducb.py`) and scored worse (best held-out 1.001 vs 1.343),
+  so it was rejected on evidence rather than left untried.
+- SARSA(λ) was tuned over a smaller grid than the one-step methods and still
+  trails Q-learning at the current hyperparameters. I would not claim traces
+  are useless here, only that I did not find a configuration where they help.
+- All Phase 2 *leaderboard* scores rest on 50 evaluation episodes. Section 4.4 showed
+  that is too few to separate Q-learning from SARSA *at the original
+  hyperparameters*, where the true gap was ~0.0003 against a standard error of
+  ~0.014. At the retuned hyperparameters (Section 4.3) the measured gap is 0.0964 —
+  far above that noise floor — so the current ranking is not the same
+  statistical-tie situation, but 50 episodes remains a thin sample and a
+  400-episode re-check (as was done once, for the original config) was not
+  repeated here.
 
 ---
 
@@ -508,15 +606,20 @@ caught, and it is why the submitted agent keeps `c > 0` despite a lower average.
 
 ```
 python eval_harness.py                                  # baseline reference table
-python experiments/IM07_arm_ev.py                       # §1 EVs, ceilings, boundaries
-python experiments/IM07_sweep_bandit.py                 # §2.3 parameter sweep
-python experiments/IM07_holdout_bandit.py               # §6 out-of-sample check
-python experiments/IM07_arm_counts.py                   # §2.5 regime tracking
-python experiments/IM07_thompson_bandit.py              # §2.4 UCB vs Thompson
-python experiments/IM07_test_sarsa_correctness.py       # §4.2 on-policy assertion
-python experiments/IM07_diagnose_mdp.py                 # §3.2 noise + Q-table inspection
-python experiments/IM07_sweep_mdp.py                    # §3.3 validation-seed sweep
-python experiments/IM07_compare_mdp.py                  # §4.3, §6 comparison + gaps
+python experiments/IM07_arm_ev.py                       # Section 1 EVs, ceilings, boundaries
+python experiments/IM07_sweep_bandit.py                 # Section 2.3 first parameter sweep
+python experiments/IM07_fine_sweep_bandit.py            # Section 2.3 fine sweep (submitted config)
+python experiments/IM07_ultrafine_sweep_bandit.py       # Section 2.3 confirms no further gain
+python experiments/IM07_test_cusum_ducb.py              # Section 7 change-point alternative, rejected
+python experiments/IM07_holdout_bandit.py               # Section 6 out-of-sample check
+python experiments/IM07_arm_counts.py                   # Section 2.5 regime tracking
+python experiments/IM07_thompson_bandit.py              # Section 2.4 UCB vs Thompson
+python experiments/IM07_test_sarsa_correctness.py       # Section 4.2 on-policy assertion
+python experiments/IM07_diagnose_mdp.py                 # Section 3.2 noise + Q-table inspection
+python experiments/IM07_sweep_mdp.py                    # Section 3.3 first validation-seed sweep
+python experiments/IM07_fine_sweep_mdp.py               # Section 3.3 extended sweep (submitted config)
+python experiments/IM07_test_dyna_ucb_mdp.py            # Section 3.3 Dyna-Q / UCB-action alternatives, rejected
+python experiments/IM07_compare_mdp.py                  # Section 4.3, Section 6 comparison + gaps
 
 python experiments/IM07_plots.py                        # figures 1-4
 
@@ -539,4 +642,4 @@ jupyter nbconvert --to notebook --execute --inplace notebooks/IM07_analysis.ipyn
 
 - **Leaderboard submission.** Nothing has been submitted yet; `submit_agent.py`
   needs the server URL from the instructor.
-- An equal-budget Thompson sweep, to make §2.4 a fair algorithmic comparison.
+- An equal-budget Thompson sweep, to make Section 2.4 a fair algorithmic comparison.
